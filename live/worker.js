@@ -197,8 +197,39 @@ var dare = {
     return s.phase === "do" && me === 1 - s.target ? nextRound(s, "done", rnd) : null;
   }
 };
-var games = { ask, dare };
-var initial = /* @__PURE__ */ __name((type, rnd = Math.random) => type === "ask" ? newAsk(rnd) : newDare(rnd), "initial");
+var XO_LINES = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]];
+// إكس أو: 5 جولات، والبداية بالتناوب. اللاعب 0 هو X واللاعب 1 هو O
+function newXo(rnd) {
+  const first = rnd() < 0.5 ? 0 : 1;
+  return { phase: "mark", round: 1, total: 5, first, turn: first, cells: Array(9).fill(-1), line: [], scores: [0, 0], log: [] };
+}
+__name(newXo, "newXo");
+var xo = {
+  mark(s, me, { c }) {
+    if (s.phase !== "mark" || me !== s.turn || !Number.isInteger(c) || s.cells[c] !== -1) return null;
+    const cells = set(s.cells, c, me);
+    const line = XO_LINES.find((l) => l.every((k) => cells[k] === me));
+    if (!line && cells.includes(-1)) return { ...s, cells, turn: 1 - me };
+    return {
+      ...s,
+      cells,
+      line: line ?? [],
+      phase: "show",
+      turn: 1 - s.first,
+      scores: line ? add(s.scores, me, 1) : s.scores,
+      log: [...s.log, { win: line ? me : -1, cells, line: line ?? [] }]
+    };
+  },
+  // اللي عليه بداية الجولة الجاية هو اللي ينقلهم لها
+  next(s, me) {
+    if (s.phase !== "show" || me !== s.turn) return null;
+    if (s.round >= s.total) return { ...s, phase: "end" };
+    return { ...s, phase: "mark", round: s.round + 1, first: me, turn: me, cells: Array(9).fill(-1), line: [] };
+  }
+};
+var games = { ask, dare, xo };
+var starts = { ask: newAsk, dare: newDare, xo: newXo };
+var initial = /* @__PURE__ */ __name((type, rnd = Math.random) => starts[type](rnd), "initial");
 function step(type, s, me, move, args = {}, rnd = Math.random) {
   if (me !== 0 && me !== 1) return null;
   return Object.hasOwn(games[type], move) ? games[type][move](s, me, args, rnd) : null;
@@ -323,7 +354,7 @@ var Room = class extends DurableObject {
       const game = room.history.some((g) => g.id === m.id) && await this.ctx.storage.get(`past:${m.id}`);
       return ws.send(JSON.stringify(game ? { t: "past", game, ack: m.mid } : this.stateFor(me, m.mid)));
     }
-    if (m.t === "start" && !live && room.players.length === 2 && ["ask", "dare"].includes(m.type)) {
+    if (m.t === "start" && !live && room.players.length === 2 && ["ask", "dare", "xo"].includes(m.type)) {
       room.game = { id: crypto.randomUUID(), type: m.type, names: room.players.map((p) => p.name), over: false, s: initial(m.type) };
     } else if (m.t === "end" && live && m.g === room.game.id) {
       await this.finish();
