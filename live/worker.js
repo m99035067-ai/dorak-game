@@ -24,7 +24,7 @@ var MAX_TEXT = 300;
 var MAX_FORFEITS = 20;
 var blankTurn = { phase: "ask", q: "", a: "", about: false, gold: false, flipped: false, dare: "", answerer: 0 };
 function newAsk(rnd) {
-  return { ...blankTurn, round: 1, total: 10, asker: rnd() < 0.5 ? 0 : 1, scores: [0, 0], flips: [1, 1], log: [] };
+  return { ...blankTurn, round: 1, total: 20, asker: rnd() < 0.5 ? 0 : 1, scores: [0, 0], flips: [1, 1], log: [] };
 }
 __name(newAsk, "newAsk");
 function nextTurn(s, verdict, points = 0) {
