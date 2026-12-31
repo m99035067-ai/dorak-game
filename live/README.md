@@ -7,4 +7,17 @@
 - `build.mjs`: يدمج الأسئلة في الصفحة ويوقف إذا لقى سؤال مكرر.
 - `worker.js`: الخادم المنشور كما هو.
 
+- `twin.json`: أسئلة «نفس التفكير».
+- `log.js` و`schema.sql`: سجل الألعاب في قاعدة D1 باسم `dawrak-log`.
+
+## السجل
+من لوحة Cloudflare: Storage & Databases ← D1 ← `dawrak-log`.
+- `games`: مين لعب، وأي لعبة، ومتى، والمدة، والنتيجة، وهل كملوا.
+- `answers`: كل سؤال وجوابه، ومين جاوب، والتفاعل عليه.
+- `question_stats`: تجميع لأداء كل سؤال.
+
+ينحفظ السجل بس إذا الاثنين على الصفحة اللي فيها سياسة الخصوصية. إذا تغيّر اللي ينحفظ، عدّل نص السياسة (`showPolicy` في `page.html`). الشات ما ينحفظ.
+
+للنشر أول مرة: `npx wrangler d1 execute dawrak-log --remote --file schema.sql`
+
 للنشر: `npx wrangler deploy` من هذا المجلد.

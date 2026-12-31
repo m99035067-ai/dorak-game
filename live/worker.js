@@ -4,6 +4,8 @@ var __name = (target, value) => __defProp(target, "name", { value, configurable:
 // worker/index.js
 import { DurableObject } from "cloudflare:workers";
 import page from "./index.html";
+import TWIN from "./twin.json";
+import { statements } from "./log.js";
 
 // src/content.js
 var DARES = [
@@ -28,7 +30,7 @@ function newAsk(rnd) {
 }
 __name(newAsk, "newAsk");
 function nextTurn(s, verdict, points = 0) {
-  const entry = { q: s.q, a: s.a, by: s.answerer, about: s.about, gold: s.gold, verdict };
+  const entry = { q: s.q, a: s.a, by: s.answerer, about: s.about, gold: s.gold, verdict, asker: s.asker };
   const last = s.round >= s.total;
   return {
     ...s,
@@ -227,15 +229,91 @@ var xo = {
     return { ...s, phase: "mark", round: s.round + 1, first: me, turn: me, cells: Array(9).fill(-1), line: [] };
   }
 };
-var games = { ask, dare, xo };
-var starts = { ask: newAsk, dare: newDare, xo: newXo };
-var initial = /* @__PURE__ */ __name((type, rnd = Math.random) => starts[type](rnd), "initial");
+// نفس التفكير: الاثنين يجاوبون بالسر على نفس السؤال، والنقطة للفريق
+function newTwin(rnd, seen = []) {
+  const total = 10;
+  let left = TWIN.filter((q) => !seen.includes(q));
+  if (left.length < total) left = [...TWIN];
+  const deck = [];
+  while (deck.length < total) deck.push(...left.splice(Math.floor(rnd() * left.length), 1));
+  return { phase: "think", round: 1, total, deck, q: deck[0], picks: [null, null], votes: [null, null], match: false, scores: [0, 0], log: [] };
+}
+// "القهوة" و"قهوه" جواب واحد
+function sameKey(text) {
+  const key = text.normalize("NFKC").toLowerCase()
+    .replace(/[\u064B-\u0652\u0670\u0640]/g, "")
+    .replace(/[أإآ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي").replace(/ؤ/g, "و").replace(/ئ/g, "ي")
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 1632))
+    .split(/[^\p{L}\p{N}]+/u).map((w) => w.replace(/^ال(?=..)/, "")).join("");
+  return key || text;
+}
+var twin = {
+  think(s, me, { n, a }) {
+    const text = clean(a, 60);
+    if (s.phase !== "think" || n !== s.round || s.picks[me] !== null || !text) return null;
+    const picks = set(s.picks, me, text);
+    if (picks[1 - me] === null) return { ...s, picks };
+    return { ...s, picks, phase: "match", match: sameKey(picks[0]) === sameKey(picks[1]) };
+  },
+  // الجولة تنتقل لما يختار الاثنين، و"نفس المعنى" تنحسب إذا اتفقوا عليها
+  vote(s, me, { n, same }) {
+    if (s.phase !== "match" || n !== s.round || s.votes[me] !== null) return null;
+    const votes = set(s.votes, me, !s.match && same === true);
+    if (votes[1 - me] === null) return { ...s, votes };
+    const agreed = votes[0] && votes[1];
+    const point = s.match || agreed ? 1 : 0;
+    const next = { ...s, scores: s.scores.map((x) => x + point), log: [...s.log, { q: s.q, a: s.picks, match: s.match, same: agreed }] };
+    if (s.round >= s.total) return { ...next, phase: "end" };
+    return { ...next, phase: "think", round: s.round + 1, q: s.deck[s.round], picks: [null, null], votes: [null, null], match: false };
+  }
+};
+// كذبة وحقيقتين: واحد يكتب والثاني يصيد الكذبة، بالتناوب
+function newLies(rnd) {
+  return { phase: "truths", round: 1, total: 6, teller: rnd() < 0.5 ? 0 : 1, items: [], lie: -1, pick: -1, scores: [0, 0], log: [] };
+}
+var lies = {
+  tell(s, me, { items }, rnd) {
+    if (s.phase !== "truths" || me !== s.teller || !Array.isArray(items) || items.length !== 3) return null;
+    const list = items.map((x) => clean(x, 120));
+    if (list.some((x) => !x) || new Set(list).size !== 3) return null;
+    // الكذبة توصل آخر وحدة، والخادم يخلط الترتيب
+    const lie = Math.floor(rnd() * 3);
+    const mixed = rnd() < 0.5 ? [list[0], list[1]] : [list[1], list[0]];
+    mixed.splice(lie, 0, list[2]);
+    return { ...s, phase: "hunt", items: mixed, lie };
+  },
+  hunt(s, me, { c }) {
+    if (s.phase !== "hunt" || me === s.teller || ![0, 1, 2].includes(c)) return null;
+    return {
+      ...s,
+      phase: "reveal",
+      pick: c,
+      scores: add(s.scores, c === s.lie ? me : s.teller, 1),
+      log: [...s.log, { by: s.teller, items: s.items, lie: s.lie, pick: c }]
+    };
+  },
+  next(s, me) {
+    if (s.phase !== "reveal" || me === s.teller) return null;
+    if (s.round >= s.total) return { ...s, phase: "end" };
+    return { ...s, phase: "truths", round: s.round + 1, teller: me, items: [], lie: -1, pick: -1 };
+  }
+};
+var games = { ask, dare, xo, twin, lies };
+var starts = { ask: newAsk, dare: newDare, xo: newXo, twin: newTwin, lies: newLies };
+var NEW_GAMES = ["twin", "lies"]; // صفحة قديمة مفتوحة ما تعرفها
+var initial = /* @__PURE__ */ __name((type, seen, rnd = Math.random) => starts[type](rnd, seen), "initial");
 function step(type, s, me, move, args = {}, rnd = Math.random) {
   if (me !== 0 && me !== 1) return null;
   return Object.hasOwn(games[type], move) ? games[type][move](s, me, args, rnd) : null;
 }
 __name(step, "step");
 function viewFor(type, s, me) {
+  if (type === "twin") {
+    const { deck, ...pub2 } = s;
+    const open = s.phase !== "think";
+    return { ...pub2, picks: s.picks.map((x, i) => open || i === me ? x : null) };
+  }
+  if (type === "lies") return s.phase === "hunt" && me !== s.teller ? { ...s, lie: -1 } : s;
   if (type !== "dare") return s;
   const { c0, c1, used, ...rest } = s;
   const pub = { ...rest, canSwap: canSwap(s, me) };
@@ -352,16 +430,32 @@ var Room = class extends DurableObject {
     const live = room.game && !room.game.over;
     if (m.t === "open") {
       const game = room.history.some((g) => g.id === m.id) && await this.ctx.storage.get(`past:${m.id}`);
-      return ws.send(JSON.stringify(game ? { t: "past", game, ack: m.mid } : this.stateFor(me, m.mid)));
+      return ws.send(JSON.stringify(game ? { t: "past", game, ack: m.mid } : this.stateFor(me, m.mid, void 0, ws.deserializeAttachment().v !== 2)));
     }
-    if (m.t === "start" && !live && room.players.length === 2 && ["ask", "dare", "xo"].includes(m.type)) {
-      room.game = { id: crypto.randomUUID(), type: m.type, names: room.players.map((p) => p.name), over: false, s: initial(m.type) };
+    if (m.t === "start" && !live && room.players.length === 2 && Object.hasOwn(games, m.type)) {
+      // السجل يبدأ بس إذا الاثنين على الصفحة اللي فيها سياسة الخصوصية
+      const ready = room.players.every((p) => p.v >= 2);
+      if (NEW_GAMES.includes(m.type) && !ready) {
+        ws.send(JSON.stringify({ t: "stale" }));
+      } else {
+        const s = initial(m.type, room.seen);
+        if (s.deck) room.seen = [...(room.seen ?? []), ...s.deck].slice(-(TWIN.length - s.total));
+        room.game = {
+          id: crypto.randomUUID(), type: m.type, names: room.players.map((p) => p.name), over: false, s,
+          rec: ready, startedAt: Date.now(), timesBefore: room.history.filter((g) => g.type === m.type).length
+        };
+        this.record(room.game, 0, "شغالة");
+      }
     } else if (m.t === "end" && live && m.g === room.game.id) {
+      this.record(room.game, room.game.s.log.length, "أنهوها قبل النهاية");
       await this.finish();
     } else if (m.t === "move" && typeof m.move === "string" && live && m.g === room.game.id) {
       const next = step(room.game.type, room.game.s, me, m.move, m.args && typeof m.args === "object" ? m.args : {});
       if (next) {
+        const done = room.game.s.log.length;
         room.game.s = next;
+        if (next.log.length > done) this.record(room.game, done, next.phase === "end" ? "كملت" : "شغالة");
+        else if (next.phase === "end") this.record(room.game, done, "كملت");
         if (next.phase === "end") await this.finish();
       }
     }
@@ -404,7 +498,9 @@ var Room = class extends DurableObject {
       room.players[i].name = name;
     }
     if (!this.playing() && !this.online(0) && !this.online(1)) await this.wipeChat();
-    ws.serializeAttachment({ i, chat: m.chat === true });
+    const v = m.v === 2 ? 2 : 1;
+    room.players[i].v = v;
+    ws.serializeAttachment({ i, chat: m.chat === true, v });
     await this.ctx.storage.put("room", room);
     await this.ctx.storage.setAlarm(Date.now() + KEEP_MS);
     this.broadcast(ws);
@@ -422,6 +518,13 @@ var Room = class extends DurableObject {
       if (w.readyState !== WebSocket.OPEN || !w.deserializeAttachment()?.chat || !add2 && w !== ws) continue;
       w.send(JSON.stringify({ t: "chat", add: add2, ack: w === ws ? m.mid : void 0 }));
     }
+  }
+  // سجل D1 بالترتيب، وعطله ما يوقف اللعب
+  record(game, from, status) {
+    if (!game.rec || !this.env.DB) return;
+    const batch = statements(this.env.DB, game, from, status);
+    this.logging = (this.logging ?? Promise.resolve()).then(() => this.env.DB.batch(batch)).catch((e) => console.error("log failed", e));
+    this.ctx.waitUntil(this.logging);
   }
   // تنتهي اللعبة وتنحفظ إذا انلعب منها شيء
   async finish() {
@@ -452,8 +555,11 @@ var Room = class extends DurableObject {
   online(i, except) {
     return this.ctx.getWebSockets().some((w) => w !== except && w.readyState === WebSocket.OPEN && this.seat(w) === i);
   }
-  stateFor(me, ack, except) {
-    const { code, pin, players, game, history } = this.room;
+  stateFor(me, ack, except, old = false) {
+    const { code, pin, players } = this.room;
+    const known = (g) => g && !(old && NEW_GAMES.includes(g.type));
+    const game = known(this.room.game) ? this.room.game : null;
+    const history = this.room.history.filter(known);
     return {
       t: "state",
       me,
@@ -469,7 +575,7 @@ var Room = class extends DurableObject {
     for (const ws of this.ctx.getWebSockets()) {
       const me = this.seat(ws);
       if (me < 0 || ws === except || ws.readyState !== WebSocket.OPEN) continue;
-      ws.send(JSON.stringify(this.stateFor(me, ws === from ? ack : void 0, except)));
+      ws.send(JSON.stringify(this.stateFor(me, ws === from ? ack : void 0, except, ws.deserializeAttachment().v !== 2)));
     }
   }
   async webSocketClose(ws) {

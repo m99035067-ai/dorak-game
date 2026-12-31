@@ -14,3 +14,8 @@ class_name = "Room"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Room"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "dawrak-log"
+database_id = "e327a54e-4fc6-491b-a273-d586c7841f73"
