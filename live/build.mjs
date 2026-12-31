@@ -17,7 +17,10 @@ for (const { label, cards } of decks) {
 
 const page = readFileSync(file('page.html'), 'utf8');
 if (page.split(MARK).length !== 2) throw new Error('مكان الأسئلة مو موجود في page.html');
+const POLICY_MARK = '/*POLICY*/[]';
+if (page.split(POLICY_MARK).length !== 2) throw new Error('مكان السياسة مو موجود في page.html');
+const policy = JSON.stringify(readFileSync(file('policy.txt'), 'utf8').trim().split('\n')).replaceAll('<', '\\u003c');
 const data = JSON.stringify(decks).replaceAll('<', '\\u003c');
-writeFileSync(file('index.html'), page.replace(MARK, () => data));
+writeFileSync(file('index.html'), page.replace(MARK, () => data).replace(POLICY_MARK, () => policy));
 console.log(decks.map((d) => `${d.label}: ${d.cards.length}`).join('\n'));
 console.log(`المجموع: ${seen.size}`);
